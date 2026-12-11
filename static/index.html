@@ -207,6 +207,24 @@
     #filters { padding: 10px 12px; gap: 8px 12px; }
     #filters input[type=number] { width: 62px; }
   }
+  /* mobile : bouton pour masquer la liste, la carte prend sa place (la ligne d'état reste). La fiche
+     d'une côte et la page des régions rouvrent le panneau, le temps de les consulter.
+     Liste masquée : « Filtres » les montre seuls sous la carte. */
+  #mapBtns, #filterToggle { display: none; }
+  @media (max-width: 899px) {
+    #mapBtns { display: flex; gap: 8px; position: absolute; right: 10px; bottom: 26px; z-index: 1000; }
+    #mapBtns button { border-radius: 20px; padding: 10px 16px; font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+    body.nolist #filterToggle { display: block; }
+    #filterToggle[aria-expanded=true] { background: var(--sel); border-color: var(--accent); }
+    body:has(#detail.show, #regionIndex:not([hidden])) #mapBtns { display: none; }
+    body.nolist:not(:has(#detail.show, #regionIndex:not([hidden]))) #mapWrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+    body.nolist:not(:has(#detail.show, #regionIndex:not([hidden]))) #map { flex: 1 1 auto; height: auto; }
+    body.nolist:not(:has(#detail.show, #regionIndex:not([hidden]))) #panel { flex: none; }
+    /* il ne reste du panneau que la ligne d'état et, sur une page de région, son titre (✕ Quitter) */
+    body.nolist:not(:has(#detail.show, #regionIndex:not([hidden]))) #results { flex: none; max-height: 40dvh; }
+    body.nolist:not(:has(#detail.show, #regionIndex:not([hidden]))) :is(#filters, .table-wrap, .crumbs, .rsum, .rchips) { display: none; }
+    body.showfilters.nolist:not(:has(#detail.show, #regionIndex:not([hidden]))) #filters { display: flex; }
+  }
 </style>
 </head>
 <body>
@@ -228,6 +246,10 @@
 <div id="layout">
 <div id="mapWrap">
 <div id="map"></div>
+<div id="mapBtns">
+<button id="filterToggle" type="button" aria-controls="filters" aria-expanded="false">Filtres</button>
+<button id="listToggle" type="button" aria-controls="results"></button>
+</div>
 
 </div>
 <aside id="panel">
@@ -319,6 +341,31 @@ const FILTERS = ['fLenMin', 'fLenMax', 'fAvg', 'fMax300', 'fGain', 'fJunc', 'fNa
 const savedFilters = store.get('filters', {});
 FILTERS.forEach((id) => { if (savedFilters[id] != null) $(id).value = savedFilters[id]; });
 
+// ---------- liste masquable (mobile) ----------
+function setListHidden(hidden) {
+  document.body.classList.toggle('nolist', hidden);
+  document.body.classList.remove('showfilters');
+  $('filterToggle').setAttribute('aria-expanded', 'false');
+  $('listToggle').textContent = hidden ? '☰ Liste' : 'Masquer la liste';
+  $('listToggle').setAttribute('aria-expanded', String(!hidden));
+}
+setListHidden(store.get('hideList', false));
+$('listToggle').addEventListener('click', () => {
+  const hidden = !document.body.classList.contains('nolist');
+  store.set('hideList', hidden);
+  setListHidden(hidden);
+});
+$('filterToggle').addEventListener('click', () => {
+  $('filterToggle').setAttribute('aria-expanded', String(document.body.classList.toggle('showfilters')));
+});
+// nombre de filtres actifs sur le bouton : on sait que la carte est filtrée même quand ils sont repliés
+function syncFilterCount() {
+  const n = FILTERS.filter((id) => $(id).value.trim()).length;
+  $('filterToggle').textContent = n ? `Filtres (${n})` : 'Filtres';
+}
+syncFilterCount();
+$('filters').addEventListener('input', syncFilterCount);
+
 // ---------- carte ----------
 const map = L.map('map', { preferCanvas: true }).setView(state.center, state.zoom);
 const layers = {
@@ -333,6 +380,8 @@ const layers = {
     { maxZoom: 19, attribution: '© IGN' }),
 };
 (layers[store.get('baseLayer', 'Plan clair')] || layers['Plan clair']).addTo(map);
+// la carte change de taille (liste masquée, fiche ouverte…) : Leaflet doit le savoir
+new ResizeObserver(() => map.invalidateSize()).observe($('map'));
 map.on('baselayerchange', (e) => store.set('baseLayer', e.name));
 L.control.layers(layers, null, { position: 'topright' }).addTo(map);
 const legend = L.control({ position: 'bottomleft' });
@@ -804,8 +853,8 @@ async function select(id, scrollRow) {
   else c.distance_km = map.distance(state.center, c.start) / 1000;
   state.detail = c;
   setClimbUrl(id);
-  drawHighlight(c);
   showDetail(c);
+  drawHighlight(c);
 }
 function drawHighlight(c) {
   clearHighlight();
@@ -826,6 +875,10 @@ function drawHighlight(c) {
   fitClimb(c);
 }
 function fitClimb(c) {   // la fiche recouvre la liste, pas la carte : toute la carte pour la côte
+  // liste masquée : l'ouverture de la fiche réduit la carte, on ne cadre qu'ensuite (un second cadrage
+  // pendant l'animation du premier serait ignoré par Leaflet)
+  if (document.body.classList.contains('nolist') && !$('detail').classList.contains('show')) return;
+  map.invalidateSize();
   progFit(L.latLngBounds(c.geometry), { paddingTopLeft: [40, 30], paddingBottomRight: [30, 30], maxZoom: 16 });
 }
 
